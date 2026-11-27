@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Khata & Cashbook</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 720px; margin: 30px auto; padding: 0 16px; background: #f6f8fa; color: #111; }
+    .card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+    button { padding: 10px 14px; border: 0; border-radius: 8px; cursor: pointer; background: #1f6feb; color: #fff; font-weight: 600; margin-right: 8px; margin-top: 8px; }
+    button.secondary { background: #4b5563; }
+    input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; box-sizing: border-box; margin-top: 8px; }
+    .summary { display: flex; gap: 16px; flex-wrap: wrap; }
+    .box { flex: 1; min-width: 180px; background: #f0f4ff; padding: 12px; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 8px; text-align: left; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h2>Voice Khata & Daily Cashbook</h2>
+
+  <div class="card">
+    <button id="micBtn">Speak Command</button>
+    <button class="secondary" onclick="runCommand('Add 450 rupees credit for Rajesh')">Sample: Rajesh +₹450</button>
+    <button class="secondary" onclick="runCommand('Log 150 rupees spent on delivery fuel')">Sample: Fuel -₹150</button>
+
+    <input id="cmdInput" type="text" placeholder='Type or speak e.g. "Add 450 rupees credit for Rajesh" or "Log 150 rupees spent on delivery fuel"' />
+    <button onclick="handleInput()">Run Command</button>
+    <p id="status">Ready. No API key required.</p>
+  </div>
+
+  <div class="card summary">
+    <div class="box">
+      <div><strong>Total Udhar (Credit)</strong></div>
+      <div id="totalCredit">₹0</div>
+    </div>
+    <div class="box">
+      <div><strong>Today's Expenses</strong></div>
+      <div id="totalExpense">₹0</div>
+    </div>
+    <div class="box">
+      <div><strong>Net Cashflow</strong></div>
+      <div id="netFlow">₹0</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Recent Ledger Entries</h3>
+    <table>
+      <thead>
+        <tr><th>Type</th><th>Person / Item</th><th>Amount</th></tr>
+      </thead>
+      <tbody id="ledgerBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'voice_khata_entries_v1';
+    let entries = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+    function speak(text) {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        window.speechSynthesis.speak(utter);
+      }
+    }
+
+    function parseCommand(raw) {
+      const text = raw.trim();
+      const amountMatch = text.match(/(\d+(?:\.\d+)?)/);
+      if (!amountMatch) return null;
+      const amount = parseFloat(amountMatch[1]);
+
+      const lower = text.toLowerCase();
+      const isExpense = /expense|spent|fuel|tea|bill|paid out|cost/.test(lower);
+
+      if (isExpense) {
+        const itemMatch = text.match(/(?:on|for)\s+([a-zA-Z0-9\s]+)$/i);
+        const label = itemMatch ? itemMatch[1].trim() : 'General Expense';
+        return { type: 'Expense', label, amount };
+      } else {
+        const personMatch = text.match(/(?:for|to)\s+([a-zA-Z0-9\s]+)$/i);
+        const label = personMatch ? personMatch[1].trim() : 'Customer';
+        return { type: 'Credit', label, amount };
+      }
+    }
+
+    function runCommand(text) {
+      const parsed = parseCommand(text);
+      const statusEl = document.getElementById('status');
+      if (!parsed) {
+        statusEl.textContent = 'Could not find an amount. Try: "Add 450 rupees credit for Rajesh"';
+        return;
+      }
+      entries.unshift(parsed);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+      render();
+      const msg = parsed.type === 'Expense'
+        ? `Logged ${parsed.amount} rupees expense for ${parsed.label}.`
+        : `Added ${parsed.amount} rupees credit for ${parsed.label}.`;
+      statusEl.textContent = msg;
+      speak(msg);
+    }
+
+    function handleInput() {
+      const input = document.getElementById('cmdInput');
+      if (!input.value.trim()) return;
+      runCommand(input.value);
+      input.value = '';
+    }
+
+    function render() {
+      let credit = 0;
+      let expense = 0;
+      const tbody = document.getElementById('ledgerBody');
+      tbody.innerHTML = '';
+
+      entries.forEach(e => {
+        if (e.type === 'Credit') credit += e.amount;
+        else expense += e.amount;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${e.type}</td><td>${e.label}</td><td>₹${e.amount}</td>`;
+        tbody.appendChild(tr);
+      });
+
+      document.getElementById('totalCredit').textContent = `₹${credit}`;
+      document.getElementById('totalExpense').textContent = `₹${expense}`;
+      document.getElementById('netFlow').textContent = `₹${credit - expense}`;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const micBtn = document.getElementById('micBtn');
+    if (SpeechRecognition) {
+      const rec = new SpeechRecognition();
+      rec.lang = 'en-IN';
+      micBtn.onclick = () => {
+        document.getElementById('status').textContent = 'Listening...';
+        rec.start();
+      };
+      rec.onresult = (e) => {
+        const spoken = e.results[0][0].transcript;
+        document.getElementById('cmdInput').value = spoken;
+        runCommand(spoken);
+      };
+      rec.onerror = () => {
+        document.getElementById('status').textContent = 'Mic unavailable or blocked. Use text box or sample buttons.';
+      };
+    } else {
+      micBtn.onclick = () => {
+        document.getElementById('status').textContent = 'SpeechRecognition not supported here. Use text box or sample buttons.';
+      };
+    }
+
+    render();
+  </script>
+</body>
+</html>
